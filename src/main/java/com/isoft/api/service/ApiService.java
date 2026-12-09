@@ -1,6 +1,17 @@
 package com.isoft.api.service;
 
 import com.isoft.api.models.PokemonRegion;
+import com.isoft.api.models.PokemonSpecies;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
+
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
@@ -13,6 +24,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.ArrayList;
+import java.util.List;
+import com.isoft.api.models.DominanceModels;
+import com.isoft.api.models.WeakPokemonDTO;
+import com.isoft.api.models.WeakResponse;
 
 @Service 
 public class ApiService {
@@ -57,19 +73,170 @@ public class ApiService {
         }
     }
 
-    /* 
-        DESAFIO 1
-    */
+    private boolean esDebil(WeakResponse response){
+        if (response.stats() != null && response.stats().size() >= 5) {
+            int defense = response.stats().get(2).baseStat();
+            int specialDefense = response.stats().get(4).baseStat();
+            return defense < 40 && specialDefense < 40;
+        }
+        return false;
+    }
+
+    private List<WeakResponse> listaCrudaDebiles() {
+        List<CompletableFuture<WeakResponse>> futures = new ArrayList<>();
+        for(int i = 1; i <= 150; i++){
+            final int pokeId = i;
+            CompletableFuture<WeakResponse> future = CompletableFuture.supplyAsync(() ->
+                solicitudApi("pokemon/" + pokeId, WeakResponse.class)
+            );
+            futures.add(future);
+        }
+        return futures.stream()
+            .map(future -> future.join())
+            .filter(Objects::nonNull)
+            .filter(response -> esDebil(response)) // esto puede ser remplazado por un metodo lamda mientras deveuelva un boolean
+            .collect(Collectors.toList());
+    }
+
+    public List<WeakPokemonDTO> listaDebiles(){
+        List<WeakResponse> debiles = listaCrudaDebiles();
+        List<WeakPokemonDTO> response = new ArrayList<>();
+        
+        for(WeakResponse d : debiles){
+            List<String> tipos = new ArrayList<>();
+            if (d.types() != null) {
+                for(WeakResponse.Types t : d.types()){
+                    tipos.add(t.type().name());
+                }
+            }
+            response.add(new WeakPokemonDTO(
+                d.id(),
+                d.name(),
+                d.stats().get(2).baseStat(),
+                d.stats().get(4).baseStat(),
+                tipos
+            ));
+        }
+        return response;
+    }
 
     /* 
         DESAFIO 2
     */
 
+    private List<Integer> obtenerIdPorTipo(DominanceModels.TypeResponse typeResponse){
+        List<Integer> gen1Ids = new ArrayList<>();
+        for (DominanceModels.TypePokemon tp : typeResponse.pokemon()) {
+            String url = tp.pokemon().url();
+            String[] parts = url.split("/");
+            int id = Integer.parseInt(parts[parts.length - 1]); // obtenemos ultimo dato la id
+            
+            if (id >= 1 && id <= 151) {
+                gen1Ids.add(id);
+            }
+        }
+        return gen1Ids;
+    }
+    
+    public DominanceModels.TypeDominanceDTO dominanciaPorTipo(String tipo) {
+        DominanceModels.TypeResponse typeResponse = solicitudApi("type/" + tipo, DominanceModels.TypeResponse.class);
+        if (typeResponse == null || typeResponse.pokemon() == null) { return null; }
+
+        List<Integer> gen1Ids = obtenerIdPorTipo(typeResponse);
+        int totalPokemonGen1 = gen1Ids.size();
+        if (totalPokemonGen1 == 0) return new DominanceModels.TypeDominanceDTO(tipo, 0, null);
+
+        List<CompletableFuture<DominanceModels.PokemonExperienceResponse>> futuros = new ArrayList<>();        
+        for (Integer id : gen1Ids) {
+            CompletableFuture<DominanceModels.PokemonExperienceResponse> futuro = CompletableFuture.supplyAsync(() -> 
+                solicitudApi("pokemon/" + id, DominanceModels.PokemonExperienceResponse.class)
+            );
+            futuros.add(futuro);
+        }
+
+        DominanceModels.PokemonExperienceResponse masExperimentado = futuros.stream()
+            .map(futuro -> futuro.join())
+            .filter(Objects::nonNull)
+            .max(Comparator.comparingInt(pokemon -> pokemon.baseExperience()))
+            .orElse(null);
+
+        DominanceModels.ExperiencedPokemonDTO expDTO = null;
+        if (masExperimentado != null) {
+            expDTO = new DominanceModels.ExperiencedPokemonDTO(
+                masExperimentado.id(),
+                masExperimentado.name(),
+                masExperimentado.baseExperience()
+            );
+        }
+
+        return new DominanceModels.TypeDominanceDTO(tipo, totalPokemonGen1, expDTO);
+    }
+
     /* 
         DESAFIO 3
     */
+    public PokemonSpecies.Solicitud cadenaEvolutiva(String id) {
+        try {
+            return solicitudApi("pokemon-species/" + id, PokemonSpecies.Solicitud.class);
+        } catch (RestClientException e) {
+            return null;
+        }
+    }
 
-    /* 
+    public PokemonSpecies.CadenaEvolucionResponse evolutionChain(String id) {
+        PokemonSpecies.Solicitud solicitud = cadenaEvolutiva(id);
+        if (solicitud == null || solicitud.evolutionChain() == null) {
+            return null;
+        }
+
+        String url = solicitud.evolutionChain().url();
+        try {
+            PokemonSpecies.PokeApiChainResponse apiResponse =
+                    restTemplate.getForObject(url, PokemonSpecies.PokeApiChainResponse.class);
+
+            if (apiResponse == null || apiResponse.chain() == null) {
+                return null;
+            }
+
+            List<PokemonSpecies.EvolucionItem> cadena = new ArrayList<>();
+            recorrerCadena(apiResponse.chain(), 1, cadena);
+
+            return new PokemonSpecies.CadenaEvolucionResponse(
+                    /*
+                        el nombre se puede cambiar por solicitud.name
+                        en caso de que se quiera el nombre del pokemon del ID
+                    */
+                    apiResponse.chain().species().name(),
+                    cadena
+            );
+        } catch (RestClientException e) {
+            return null;
+        }
+    }
+
+    private void recorrerCadena(
+            PokemonSpecies.ChainNode nodo,
+            int orden,
+            List<PokemonSpecies.EvolucionItem> acumulado
+    ) {
+        Integer minLevel = null;
+        if (nodo.evolutionDetails() != null && !nodo.evolutionDetails().isEmpty()) {
+            minLevel = nodo.evolutionDetails().get(0).minLevel();
+        }
+
+        acumulado.add(new PokemonSpecies.EvolucionItem(
+                nodo.species().name(),
+                orden,
+                minLevel
+        ));
+
+        if (nodo.evolvesTo() != null) {
+            for (PokemonSpecies.ChainNode siguiente : nodo.evolvesTo()) {
+                recorrerCadena(siguiente, orden + 1, acumulado);
+            }
+        }
+    }
+    /*
         DESAFIO 4
     */
     private final Map<String, List<PokemonRegion.PokemonRegionItem>> regionCache = new ConcurrentHashMap<>();
