@@ -1,8 +1,12 @@
 package com.isoft.api.service;
 
+import com.isoft.api.models.PokemonSpecies;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
+
+import java.util.ArrayList;
+import java.util.List;
 
 @Service 
 public class ApiService {
@@ -48,8 +52,68 @@ public class ApiService {
     /* 
         DESAFIO 3
     */
+    public PokemonSpecies.Solicitud cadenaEvolutiva(String id) {
+        try {
+            return solicitudApi("pokemon-species/" + id, PokemonSpecies.Solicitud.class);
+        } catch (RestClientException e) {
+            return null;
+        }
+    }
 
-    /* 
+    public PokemonSpecies.CadenaEvolucionResponse evolutionChain(String id) {
+        PokemonSpecies.Solicitud solicitud = cadenaEvolutiva(id);
+        if (solicitud == null || solicitud.evolutionChain() == null) {
+            return null;
+        }
+
+        String url = solicitud.evolutionChain().url();
+        try {
+            PokemonSpecies.PokeApiChainResponse apiResponse =
+                    restTemplate.getForObject(url, PokemonSpecies.PokeApiChainResponse.class);
+
+            if (apiResponse == null || apiResponse.chain() == null) {
+                return null;
+            }
+
+            List<PokemonSpecies.EvolucionItem> cadena = new ArrayList<>();
+            recorrerCadena(apiResponse.chain(), 1, cadena);
+
+            return new PokemonSpecies.CadenaEvolucionResponse(
+                    /*
+                        el nombre se puede cambiar por solicitud.name
+                        en caso de que se quiera el nombre del pokemon del ID
+                    */
+                    apiResponse.chain().species().name(),
+                    cadena
+            );
+        } catch (RestClientException e) {
+            return null;
+        }
+    }
+
+    private void recorrerCadena(
+            PokemonSpecies.ChainNode nodo,
+            int orden,
+            List<PokemonSpecies.EvolucionItem> acumulado
+    ) {
+        Integer minLevel = null;
+        if (nodo.evolutionDetails() != null && !nodo.evolutionDetails().isEmpty()) {
+            minLevel = nodo.evolutionDetails().get(0).minLevel();
+        }
+
+        acumulado.add(new PokemonSpecies.EvolucionItem(
+                nodo.species().name(),
+                orden,
+                minLevel
+        ));
+
+        if (nodo.evolvesTo() != null) {
+            for (PokemonSpecies.ChainNode siguiente : nodo.evolvesTo()) {
+                recorrerCadena(siguiente, orden + 1, acumulado);
+            }
+        }
+    }
+    /*
         DESAFIO 4
     */
 }
