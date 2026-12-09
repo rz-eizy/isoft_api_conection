@@ -1,5 +1,6 @@
 package com.isoft.api.controllers;
 
+import com.isoft.api.models.PokemonSpecies;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -32,7 +33,7 @@ public class PokeController {
     }
     
     /* 
-        Modificar los endpoint mas tarde a los que corespondan
+        Modificar los endpoint más tarde a los que corespondan
     */
     @GetMapping("/weak-defense")
     public ResponseEntity<List<WeakPokemonDTO>> getWeekDefense() {
@@ -49,8 +50,12 @@ public class PokeController {
     }
 
     @GetMapping("/evolution-chain/{id}")
-    public String getEvolutionChain(@PathVariable String param) {
-        return new String();
+    public ResponseEntity<PokemonSpecies.CadenaEvolucionResponse> getEvolutionChain(@PathVariable String id) {
+        PokemonSpecies.CadenaEvolucionResponse respuesta = service.evolutionChain(id);
+        if (respuesta == null) {
+            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        }
+        return ResponseEntity.ok(respuesta);
     }
 
     @GetMapping("/region/{region_name}")
