@@ -1,5 +1,6 @@
 package com.isoft.api.controllers;
 
+import com.isoft.api.models.PokemonRegion;
 import com.isoft.api.models.PokemonSpecies;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -15,6 +16,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+
+import java.util.List;
 
 @RestController 
 @RequestMapping("/pokemon")
@@ -59,7 +62,13 @@ public class PokeController {
     }
 
     @GetMapping("/region/{region_name}")
-    public String getRegion(@PathVariable String param) {
-        return new String();
+    public ResponseEntity<?> getPokemonByRegion(@PathVariable("region_name") String regionName) {
+        if (!service.esRegionValida(regionName)) {
+            String mensaje = "Region '" + regionName + "' no encontradá. " +
+                    "Regiónes válidas: kanto, johto, hoenn, sinnoh, unova, kalos, alola, galar";
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new PokemonRegion.ErrorResponse(mensaje));
+        }
+        List<PokemonRegion.PokemonRegionItem> lista = service.obtenerPokemonPorRegion(regionName);
+        return ResponseEntity.ok(lista);
     }
 }
