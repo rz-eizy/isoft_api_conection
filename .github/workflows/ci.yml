@@ -1,108 +1,75 @@
-name: Pipeline CI/CD
+name: CI/CD Pipeline
 
 on:
   push:
-    branches:
-      - '**'
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
-  # --- 1. ETAPA TEST ---
   test:
-    name: test
+    name: Ejecutar Pruebas Unitarias
     runs-on: ubuntu-latest
     steps:
-      - name: checkout del codigo
-        uses: actions/checkout@v4
-      
-      - name: configurar JDK 21
-        uses: actions/setup-java@v5
+      - name: Checkout del repositorio
+        uses: actions/checkout@v7
+
+      - name: Configurar JDK 21
+        uses: actions/setup-java@v6
         with:
-          java-version: '21'
           distribution: 'temurin'
-          cache: maven
-      
-      - name: ejecucion de pruebas
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Ejecutar mvn test
         run: mvn test
 
-  # --- 2. ETAPA BUILD ---
   build:
-    name: build jar
-    needs: test
+    name: Compilar Proyecto (JAR)
     runs-on: ubuntu-latest
     steps:
-      - name: checkout de codigo
-        uses: actions/checkout@v4
-      
-      - name: configurar JDK 21
-        uses: actions/setup-java@v5
+      - name: Checkout del repositorio
+        uses: actions/checkout@v7
+
+      - name: Configurar JDK 21
+        uses: actions/setup-java@v6
         with:
-          java-version: '21'
           distribution: 'temurin'
+          java-version: '21'
           cache: 'maven'
-      
-      - name: generar el jar
-        run: mvn clean package -DskipTests
 
-      - name: subir JAR como artifact 
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-jar
-          path: target/*.jar
-          retention-days: 1
+      - name: Empaquetar JAR en target/
+        run: mvn package -DskipTests
 
-# --- 3. ETAPA DOCKER-BUILD ---
   docker-build:
-    name: build & push docker image
-    needs: build
+    name: Construir y Publicar Imagen en GHCR
+    needs: [test, build]
+    if: github.ref == 'refs/heads/develop' && github.event_name == 'push'
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/develop'
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - name: checkout de codigo
-        uses: actions/checkout@v4
+      - name: Checkout del repositorio
+        uses: actions/checkout@v7
 
-      - name: descargar JAR artifact
-        uses: actions/download-artifact@v4
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Iniciar sesión en GitHub Container Registry (GHCR)
+        uses: docker/login-action@v4
         with:
-          name: app-jar
-          path: target/
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set short SHA
-        run: echo "SHORT_SHA=$(echo ${{ github.sha }} | cut -c1-7)" >> $GITHUB_ENV
-
-      - name: Login a Docker Hub
-        uses: docker/login-action@v3
+      - name: Construir y subir imagen Docker a GHCR
+        uses: docker/build-push-action@v7
         with:
-          username: ${{ secrets.DOCKER_USER }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
-
-      - name: Construir y subir imagen
-        run: |
-          IMAGE="${{ vars.IMAGE_NAME }}"
-          docker build -t $IMAGE:latest -t $IMAGE:$SHORT_SHA .
-          docker push $IMAGE:latest
-          docker push $IMAGE:$SHORT_SHA
-          
-# --- 4. ETAPA DEPLOY ---
-  deploy:
-    name: deploy
-    needs: docker-build
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/develop'
-    steps:
-      - name: Ejecutar despliegue via SSH
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script: |
-            docker login -u ${{ secrets.DOCKER_USER }} -p ${{ secrets.DOCKER_PASSWORD }}
-            docker pull ${{ vars.IMAGE_NAME }}:latest
-            docker stop app-${{ secrets.SSH_USER }} || true
-            docker rm app-${{ secrets.SSH_USER }} || true
-            docker run -d \
-              --name app-${{ secrets.SSH_USER }} \
-              --restart unless-stopped \
-              -p ${{ vars.APP_PORT }}:3001 \
-              ${{ vars.IMAGE_NAME }}:latest
-  
+          context: .
+          push: true
+          tags: |
+            ${{ vars.IMAGE_NAME }}:latest
+            ${{ vars.IMAGE_NAME }}:${{ github.sha }}
